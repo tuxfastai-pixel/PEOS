@@ -1,0 +1,11 @@
+import {test} from "node:test";
+import assert from "node:assert/strict";
+import {provisioningEligible,type ProvisioningFacts} from "../../domains/school-registration/provisioningPolicy";
+const facts:ProvisioningFacts={actorId:"reviewer",requesterId:"applicant",nomineeId:"principal",founderCurrent:true,stepUpVerified:true,schoolIdentityVerified:true,principalMandateVerified:true,nomineeAccepted:true,nomineeActive:true,duplicateResolved:true,evidenceReference:"synthetic-evidence",expectedRevision:2,currentRevision:2,status:"IN_REVIEW"};
+test("verified facts satisfy proposal gate",()=>assert.equal(provisioningEligible(facts),true));
+for(const key of ["founderCurrent","stepUpVerified","schoolIdentityVerified","principalMandateVerified","nomineeAccepted","nomineeActive","duplicateResolved"] as const)test("deny missing "+key,()=>assert.equal(provisioningEligible({...facts,[key]:false}),false));
+test("deny requester review",()=>assert.equal(provisioningEligible({...facts,actorId:facts.requesterId}),false));
+test("deny nominee self approval",()=>assert.equal(provisioningEligible({...facts,actorId:facts.nomineeId}),false));
+test("deny stale revision",()=>assert.equal(provisioningEligible({...facts,expectedRevision:1}),false));
+test("deny withdrawn request",()=>assert.equal(provisioningEligible({...facts,status:"WITHDRAWN"}),false));
+test("deny absent evidence",()=>assert.equal(provisioningEligible({...facts,evidenceReference:" "}),false));
