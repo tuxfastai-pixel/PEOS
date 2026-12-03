@@ -23,6 +23,12 @@ export async function adminRequest(request: Request, action: (session: Introspec
       return Response.json({ error: error.code }, { status: error.status });
     }
     if (error instanceof ZodError) return Response.json({ error: "INVALID_INPUT" }, { status: 400 });
+    const code = error && typeof error === "object" && "code" in error ? error.code : undefined;
+    console.error("admin_request_failed", {
+      operation: auditKind.action,
+      method: request.method,
+      databaseCode: typeof code === "string" && /^[0-9A-Z]{5}$/.test(code) ? code : "UNKNOWN",
+    });
     return Response.json({ error: "ADMIN_SERVICE_UNAVAILABLE" }, { status: 503 });
   }
 }
