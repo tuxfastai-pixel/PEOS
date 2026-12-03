@@ -1,15 +1,16 @@
 import {z} from 'zod';
 import type {Pool} from 'pg';
 import {AdminError,transaction} from '../school-admin/service';
+import {verifiedRecipient,recipientConfiguration} from '../school-admin/recipient';
 import {nomineeAcceptanceEligible} from './nomineeAcceptancePolicy';
 
 const inputSchema=z.object({registrationId:z.string().uuid(),revision:z.number().int().positive()}).strict();
-export interface VerifiedNomineeContext {
+interface VerifiedNomineeContext {
  personId:string; email:string; confirmed:boolean; nonAnonymous:boolean;
 }
 // Internal only. Context must be obtained from fresh server-side identity verification,
 // never request JSON. No public endpoint or authority grant is implemented here.
-export async function recordNomineeAcceptance(pool:Pool,actor:string,identity:VerifiedNomineeContext,value:unknown){
+async function recordNomineeAcceptance(pool:Pool,actor:string,identity:VerifiedNomineeContext,value:unknown){
  const input=inputSchema.parse(value);
  return transaction(pool,async db=>{
   const r=await db.query('SELECT status,revision,principal_email FROM organisation.school_registration_requests WHERE id=$1 FOR UPDATE',[input.registrationId]);
@@ -27,4 +28,12 @@ export async function recordNomineeAcceptance(pool:Pool,actor:string,identity:Ve
    VALUES($1,'school.registration.nominee.accept','SCHOOL_REGISTRATION',$2,'ALLOW','nominee_acceptance_only')`,[actor,input.registrationId]);
   return {accepted:true as const,grantsAuthority:false as const};
  });
+}
+
+// actor must come from the authenticated PEOS session, not request JSON.
+// No route is registered until migration and revocation review is complete.
+export async function acceptNomination(pool:Pool,actor:string,externalToken:string,value:unknown){
+ const input=inputSchema.parse(value);
+ const email=await verifiedRecipient(pool,actor,externalToken,recipientConfiguration());
+ return recordNomineeAcceptance(pool,actor,{personId:actor,email,confirmed:true,nonAnonymous:true},input);
 }
