@@ -1,6 +1,6 @@
 import { z } from "zod";
 import type { Pool } from "pg";
-import { AdminError, assertSchoolAdmin, audit, transaction } from "./service";
+import { AdminError, assertSchoolAdmin, assertSchoolPrincipal, audit, transaction } from "./service";
 
 const field = (max: number) => z.string().trim().max(max);
 export const schoolProfileSchema = z.object({
@@ -24,7 +24,7 @@ export async function getSchoolProfile(pool: Pool, actor: string, schoolId: stri
 
 export async function saveSchoolProfile(pool: Pool, actor: string, schoolId: string, profile: SchoolProfile) {
   return transaction(pool, async db => {
-    await assertSchoolAdmin(db, actor, schoolId);
+    await assertSchoolPrincipal(db, actor, schoolId);
     const values = [schoolId, profile.emisNumber, profile.centreNumber, profile.address, profile.country, profile.province, profile.district, profile.postalCode, profile.phone, profile.email, profile.schoolType, profile.revision];
     const result = await db.query(`INSERT INTO organisation.school_profiles
       (school_id,emis_number,centre_number,address,country,province,district,postal_code,phone,email,school_type,revision)
