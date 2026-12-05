@@ -1,0 +1,6 @@
+import {test} from 'node:test';
+import assert from 'node:assert/strict';
+import {founderStepUpEligible,type FounderStepUpFacts} from '../../domains/school-registration/founderStepUpPolicy';
+const facts:FounderStepUpFacts={actorId:'founder',authenticatedPersonId:'founder',sessionId:'session',verifiedSessionId:'session',registrationId:'registration',verifiedRegistrationId:'registration',revision:2,verifiedRevision:2,operation:'SCHOOL_PROVISION',founderCurrent:true,sessionCurrent:true,assuranceVerified:true,issuedAtMs:1000,expiresAtMs:301000,nowMs:2000,consumed:false};
+test('fresh bound verified authorization qualifies',()=>assert.equal(founderStepUpEligible(facts),true));
+for(const [name,patch] of Object.entries({wrongPerson:{authenticatedPersonId:'other'},wrongSession:{verifiedSessionId:'other'},wrongRegistration:{verifiedRegistrationId:'other'},wrongRevision:{verifiedRevision:1},wrongOperation:{operation:'OTHER'},revoked:{founderCurrent:false},endedSession:{sessionCurrent:false},unverified:{assuranceVerified:false},replayed:{consumed:true},expired:{nowMs:301000},future:{nowMs:999},overlong:{expiresAtMs:301001}}))test('deny '+name,()=>assert.equal(founderStepUpEligible({...facts,...patch}),false));
