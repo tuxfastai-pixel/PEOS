@@ -19,6 +19,8 @@ test('school profiles persist, reject cross-school access, serialize edits and s
   const input={...emptySchoolProfile,emisNumber:'001234',phone:'0123456789',email:'office@example.test'};
   await assert.rejects(saveSchoolProfile(pool,otherAdmin,school,input),/SCHOOL_ADMIN_REQUIRED/);
   await assert.rejects(getSchoolProfile(pool,otherAdmin,school),/SCHOOL_ADMIN_REQUIRED/);
+  await assert.rejects(saveSchoolProfile(pool,admin,school,input),/SCHOOL_PRINCIPAL_REQUIRED/);
+  await pool.query("INSERT INTO access.role_assignments(person_id,organisation_id,role_id) SELECT $1,$2,id FROM access.roles WHERE code='PRINCIPAL'",[admin,school]);
   const creates=await Promise.allSettled([1,2].map(()=>saveSchoolProfile(pool,admin,school,input)));
   assert.equal(creates.filter(r=>r.status==='fulfilled').length,1);
   assert.equal(creates.filter(r=>r.status==='rejected').length,1);
