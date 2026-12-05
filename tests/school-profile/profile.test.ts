@@ -13,9 +13,10 @@ test("school profile accepts optional details and preserves leading zeroes", () 
 
 test("save checks school authority, prevents stale writes and does not audit contact data", async () => {
   const statements: {sql:string; values:unknown[]}[]=[];
-  let authorized=true; let revision=0;
+  let authorized=true; let principal=true; let revision=0;
   const client = { query: async (sql:string, values:unknown[] = []) => {
     statements.push({sql,values});
+    if(sql.includes("r.code='PRINCIPAL'")) return {rows:principal?[{id:"role"}]:[],rowCount:principal?1:0};
     if(sql.includes("FOR SHARE OF")) return {rows: authorized ? [{id:"school-a"}] : [],rowCount:authorized?1:0};
     if(sql.includes("INSERT INTO organisation.school_profiles")) {
       if(values[11]===0 && revision===0) {revision=1;return {rows:[{...emptySchoolProfile,revision}],rowCount:1};}
@@ -31,6 +32,10 @@ test("save checks school authority, prevents stale writes and does not audit con
   const audit=statements.find(x=>x.sql.includes("INSERT INTO audit.events"));
   assert.ok(audit); assert.equal(JSON.stringify(audit.values).includes(profile.email),false);
   await assert.rejects(saveSchoolProfile(pool,"actor","school-a",profile), /PROFILE_CONFLICT/);
+  principal=false;
+  const before=statements.length;
+  await assert.rejects(saveSchoolProfile(pool,"actor","school-a",profile), /SCHOOL_PRINCIPAL_REQUIRED/);
+  assert.equal(statements.slice(before).some(x=>x.sql.includes("INSERT INTO organisation.school_profiles")||x.sql.includes("UPDATE organisation.school_profiles")),false);
   authorized=false;
   await assert.rejects(saveSchoolProfile(pool,"actor","school-b",profile), /SCHOOL_ADMIN_REQUIRED/);
 });
