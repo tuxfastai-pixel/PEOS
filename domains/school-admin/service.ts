@@ -1,3 +1,4 @@
+import { activeSchoolFinanceRoles, canReviewAsIndependentStaff } from "../school-finance/authorization";
 import { randomBytes } from "node:crypto";
 import type { Pool, PoolClient } from "pg";
 import { z } from "zod";
@@ -11,7 +12,7 @@ export const schoolIdSchema = z.string().uuid().transform(v=>v.toLowerCase());
 export const schoolNameSchema = z.object({ displayName: z.string().trim().min(2).max(120) }).strict();
 export const invitationSchema = z.object({
   email: z.string().trim().email().max(254).transform(v => v.toLowerCase()),
-  roleCode: z.enum(["TEACHER", "SCHOOL_ADMINISTRATOR", "FINANCE_MANAGER", "FINANCE_OFFICER"]),
+  roleCode: z.enum(["TEACHER", "SCHOOL_ADMINISTRATOR", "FINANCE_MANAGER", "FINANCE_OFFICER", "FINANCE_AUDIT_REVIEWER"]),
 }).strict();
 export const inviteTokenSchema = z.string().regex(/^[A-Za-z0-9_-]{43}$/);
 type Database = Pick<Pool, "query">;
@@ -197,7 +198,16 @@ export async function acceptInvitation(pool: Pool, personId: string, verifiedEma
     if (verifiedEmail.toLowerCase() !== invitation.email) throw new AdminError("INVITED_EMAIL_REQUIRED");
     const person = await db.query("SELECT id FROM identity.persons WHERE id=$1 AND status='ACTIVE' FOR SHARE", [personId]);
     if (!person.rows.length) throw new AdminError("ACTIVE_PERSON_REQUIRED");
-    await db.query(`INSERT INTO organisation.memberships(person_id,organisation_id,membership_type)
+    if (invitation.role_code === "FINANCE_AUDIT_REVIEWER") {
+      // A reviewer invitation must never create, reactivate or broaden a staff membership.
+      const staff = await db.query(`SELECT id FROM organisation.memberships
+        WHERE person_id=$1 AND organisation_id=$2 AND membership_type='STAFF'
+          AND status='ACTIVE' AND starts_at<=now() AND (ends_at IS NULL OR ends_at>now()) FOR SHARE`,
+      [personId, invitation.school_id]);
+      const roles = await activeSchoolFinanceRoles(db, personId, invitation.school_id);
+      if (!canReviewAsIndependentStaff(Boolean(staff.rowCount), roles))
+        throw new AdminError("INDEPENDENT_FINANCE_STAFF_REQUIRED", 403);
+    } else await db.query(`INSERT INTO organisation.memberships(person_id,organisation_id,membership_type)
       VALUES ($1,$2,'STAFF') ON CONFLICT(person_id,organisation_id,membership_type)
       DO UPDATE SET status='ACTIVE', starts_at=now(), ends_at=NULL`, [personId, invitation.school_id]);
     await db.query(`INSERT INTO access.role_assignments(person_id,role_id,organisation_id)

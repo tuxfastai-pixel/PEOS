@@ -305,6 +305,20 @@ test(
         [officer],
       );
       assert.equal((await listFinanceSchools(pool, officer)).schools.length, 0);
+      const auditRole = "FINANCE_AUDIT_REVIEWER" as const;
+      const reviewerEmail = "synthetic-reviewer@example.com";
+      await assert.rejects(createInvitation(pool, admin, schoolId, {email:reviewerEmail,roleCode:auditRole}));
+      const reviewerInvite = await createInvitation(pool, principal, schoolId, {email:reviewerEmail,roleCode:auditRole});
+      await assert.rejects(acceptInvitation(pool, outsider, reviewerEmail, reviewerInvite.token), /INDEPENDENT_FINANCE_STAFF_REQUIRED/);
+      await assert.rejects(acceptInvitation(pool, admin, "wrong@example.com", reviewerInvite.token), /INVITED_EMAIL_REQUIRED/);
+      await acceptInvitation(pool, admin, reviewerEmail, reviewerInvite.token);
+      assert.deepEqual((await listFinanceSchools(pool, admin)).schools.map(s=>[s.id,s.actions]), [[schoolId,["finance.audit.review"]]]);
+      await assertSchoolFinancePermission(pool, admin, schoolId, "finance.audit.review");
+      for (const action of ["finance.audit.read","finance.transactions.read","finance.transactions.record","finance.payments.verify","finance.expenditure.approve"] as const)
+        await assert.rejects(assertSchoolFinancePermission(pool, admin, schoolId, action), /SCHOOL_FINANCE_FORBIDDEN/);
+      await assert.rejects(assertSchoolFinancePermission(pool, admin, otherSchool, "finance.audit.review"), /SCHOOL_FINANCE_FORBIDDEN/);
+      await revokeFinanceStaff(pool, principal, schoolId, reviewerInvite.id);
+      await assert.rejects(assertSchoolFinancePermission(pool, admin, schoolId, "finance.audit.review"), /SCHOOL_FINANCE_FORBIDDEN/);
       const audit = await pool.query(
         "SELECT metadata::text FROM audit.events WHERE action='finance.learner.lookup' AND actor_person_id=$1",
         [officer],

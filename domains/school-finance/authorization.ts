@@ -3,7 +3,7 @@ import { canPerformSchoolFinanceAction, type FinanceAction, type SchoolFinanceRo
 
 type Queryable = Pick<Pool | PoolClient, "query">;
 const FINANCE_ROLES: readonly SchoolFinanceRole[] = [
-  "PRINCIPAL", "SCHOOL_ADMINISTRATOR", "FINANCE_MANAGER", "FINANCE_OFFICER", "TEACHER", "PARENT",
+  "PRINCIPAL", "SCHOOL_ADMINISTRATOR", "FINANCE_MANAGER", "FINANCE_OFFICER", "FINANCE_AUDIT_REVIEWER", "TEACHER", "PARENT",
 ];
 
 /** Resolve roles from current database authority, never a UI role selector or JWT role claim. */
@@ -37,4 +37,10 @@ export async function assertSchoolFinancePermission(
 ): Promise<void> {
   const roles = await activeSchoolFinanceRoles(db, personId, schoolId);
   if (!canPerformSchoolFinanceAction(roles, action)) throw new FinanceAccessDenied();
+}
+
+/** Reviewer invitations build on an existing active staff membership only. */
+export function canReviewAsIndependentStaff(activeStaff: boolean, roles: readonly SchoolFinanceRole[]) {
+  return activeStaff && canPerformSchoolFinanceAction([...roles, "FINANCE_AUDIT_REVIEWER"], "finance.audit.review")
+    && !roles.includes("FINANCE_AUDIT_REVIEWER");
 }
