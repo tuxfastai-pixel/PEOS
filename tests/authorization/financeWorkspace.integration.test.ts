@@ -317,7 +317,13 @@ test(
       for (const action of ["finance.audit.read","finance.transactions.read","finance.transactions.record","finance.payments.verify","finance.expenditure.approve"] as const)
         await assert.rejects(assertSchoolFinancePermission(pool, admin, schoolId, action), /SCHOOL_FINANCE_FORBIDDEN/);
       await assert.rejects(assertSchoolFinancePermission(pool, admin, otherSchool, "finance.audit.review"), /SCHOOL_FINANCE_FORBIDDEN/);
+      const reviewerStatus = async () => (await listInvitations(pool, principal, schoolId))
+        .find(invite => invite.id === reviewerInvite.id);
+      assert.equal((await reviewerStatus())?.financeRoleActive, true);
       await revokeFinanceStaff(pool, principal, schoolId, reviewerInvite.id);
+      const endedReviewer = await reviewerStatus();
+      assert.equal(endedReviewer?.financeRoleActive, false);
+      assert.ok(endedReviewer?.acceptedAt, "revocation must preserve invitation acceptance history");
       await assert.rejects(assertSchoolFinancePermission(pool, admin, schoolId, "finance.audit.review"), /SCHOOL_FINANCE_FORBIDDEN/);
       const audit = await pool.query(
         "SELECT metadata::text FROM audit.events WHERE action='finance.learner.lookup' AND actor_person_id=$1",
