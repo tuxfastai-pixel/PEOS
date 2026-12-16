@@ -1,3 +1,4 @@
+import { activeSchoolFinanceRoles, canReviewAsIndependentStaff } from "../school-finance/authorization";
 import { randomBytes } from "node:crypto";
 import type { Pool, PoolClient } from "pg";
 import { z } from "zod";
@@ -11,7 +12,7 @@ export const schoolIdSchema = z.string().uuid().transform(v=>v.toLowerCase());
 export const schoolNameSchema = z.object({ displayName: z.string().trim().min(2).max(120) }).strict();
 export const invitationSchema = z.object({
   email: z.string().trim().email().max(254).transform(v => v.toLowerCase()),
-  roleCode: z.enum(["TEACHER", "SCHOOL_ADMINISTRATOR", "FINANCE_MANAGER", "FINANCE_OFFICER"]),
+  roleCode: z.enum(["TEACHER", "SCHOOL_ADMINISTRATOR", "FINANCE_MANAGER", "FINANCE_OFFICER", "FINANCE_AUDIT_REVIEWER"]),
 }).strict();
 export const inviteTokenSchema = z.string().regex(/^[A-Za-z0-9_-]{43}$/);
 type Database = Pick<Pool, "query">;
@@ -83,9 +84,22 @@ export async function renameSchool(pool: Pool, actor: string, schoolId: string, 
 export async function listInvitations(pool: Pool, actor: string, schoolId: string) {
   return transaction(pool, async db => {
     await assertSchoolAdmin(db, actor, schoolId);
-    const result = await db.query(`SELECT id,email,role_code AS "roleCode",expires_at AS "expiresAt",
-      accepted_at AS "acceptedAt",revoked_at AS "revokedAt" FROM organisation.staff_invitations
-      WHERE school_id=$1 AND (
+    const result = await db.query(`SELECT i.id,i.email,i.role_code AS "roleCode",i.expires_at AS "expiresAt",
+      i.accepted_at AS "acceptedAt",i.revoked_at AS "revokedAt",
+      CASE WHEN i.accepted_at IS NOT NULL AND i.role_code IN ('FINANCE_MANAGER','FINANCE_OFFICER','FINANCE_AUDIT_REVIEWER')
+        THEN EXISTS (
+          SELECT 1 FROM access.role_assignments assignment JOIN access.roles role ON role.id=assignment.role_id
+          WHERE assignment.person_id=i.accepted_by AND assignment.organisation_id=i.school_id
+            AND role.code=i.role_code AND assignment.status='ACTIVE'
+            AND assignment.starts_at<=now() AND (assignment.ends_at IS NULL OR assignment.ends_at>now())
+            AND NOT EXISTS (
+              SELECT 1 FROM organisation.staff_invitations newer
+              WHERE newer.school_id=i.school_id AND newer.accepted_by=i.accepted_by AND newer.role_code=i.role_code
+                AND (newer.accepted_at,newer.id)>(i.accepted_at,i.id)
+            )
+        ) ELSE NULL END AS "financeRoleActive"
+      FROM organisation.staff_invitations i
+      WHERE i.school_id=$1 AND (
         role_code='TEACHER' OR EXISTS (
           SELECT 1 FROM access.role_assignments ra JOIN access.roles r ON r.id=ra.role_id
           WHERE ra.person_id=$2 AND ra.organisation_id=$1 AND r.code='PRINCIPAL'
@@ -197,7 +211,16 @@ export async function acceptInvitation(pool: Pool, personId: string, verifiedEma
     if (verifiedEmail.toLowerCase() !== invitation.email) throw new AdminError("INVITED_EMAIL_REQUIRED");
     const person = await db.query("SELECT id FROM identity.persons WHERE id=$1 AND status='ACTIVE' FOR SHARE", [personId]);
     if (!person.rows.length) throw new AdminError("ACTIVE_PERSON_REQUIRED");
-    await db.query(`INSERT INTO organisation.memberships(person_id,organisation_id,membership_type)
+    if (invitation.role_code === "FINANCE_AUDIT_REVIEWER") {
+      // A reviewer invitation must never create, reactivate or broaden a staff membership.
+      const staff = await db.query(`SELECT id FROM organisation.memberships
+        WHERE person_id=$1 AND organisation_id=$2 AND membership_type='STAFF'
+          AND status='ACTIVE' AND starts_at<=now() AND (ends_at IS NULL OR ends_at>now()) FOR SHARE`,
+      [personId, invitation.school_id]);
+      const roles = await activeSchoolFinanceRoles(db, personId, invitation.school_id);
+      if (!canReviewAsIndependentStaff(Boolean(staff.rowCount), roles))
+        throw new AdminError("INDEPENDENT_FINANCE_STAFF_REQUIRED", 403);
+    } else await db.query(`INSERT INTO organisation.memberships(person_id,organisation_id,membership_type)
       VALUES ($1,$2,'STAFF') ON CONFLICT(person_id,organisation_id,membership_type)
       DO UPDATE SET status='ACTIVE', starts_at=now(), ends_at=NULL`, [personId, invitation.school_id]);
     await db.query(`INSERT INTO access.role_assignments(person_id,role_id,organisation_id)

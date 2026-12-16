@@ -48,3 +48,12 @@ test("UI role switching cannot confer finance permissions without a current fina
   assert.equal(canPerformSchoolFinanceAction(["SCHOOL_ADMINISTRATOR", "FINANCE_MANAGER"], "finance.expenditure.approve"), false);
   assert.equal(canPerformSchoolFinanceAction(["PRINCIPAL", "SCHOOL_ADMINISTRATOR"], "finance.policy.manage"), true);
 });
+
+test("reviewer can only view; operational finance roles disqualify independent review", () => {
+  assert.equal(canPerformSchoolFinanceAction(["FINANCE_AUDIT_REVIEWER"], "finance.audit.review"), true);
+  for (const role of ["PRINCIPAL", "FINANCE_MANAGER", "FINANCE_OFFICER"] as const) {
+    assert.equal(canPerformSchoolFinanceAction(["FINANCE_AUDIT_REVIEWER", role], "finance.audit.review"), false);
+  }
+  assert.equal(canPerformSchoolFinanceAction(["SCHOOL_ADMINISTRATOR"], "finance.audit.review"), false);
+  assert.equal(canPerformSchoolFinanceAction(["FINANCE_AUDIT_REVIEWER"], "finance.audit.read"), false);
+});
