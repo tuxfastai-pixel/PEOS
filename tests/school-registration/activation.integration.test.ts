@@ -13,6 +13,8 @@ test("synthetic activation is independent, atomic, visible and idempotent", {
   const pool = new Pool({connectionString:process.env.DATABASE_URL});
   const [owner,founder,outsider,id,duplicateSchool] = Array.from({length:5},()=>randomUUID());
   const email="nominee-activation@example.test";
+  const credentialId=randomUUID();
+  let accountId:string|undefined;
   const schoolName=`CI activation ${id}`;
   const activate={revision:1,authorityVerified:true,verificationRef:"TEST-ABC123"};
   const consent={revision:1,confirmed:true};
@@ -22,7 +24,8 @@ test("synthetic activation is independent, atomic, visible and idempotent", {
   try {
     for (const person of [owner,founder,outsider]) {
       await pool.query("INSERT INTO identity.persons(id) VALUES($1)",[person]);
-      await pool.query("INSERT INTO identity.accounts(person_id) VALUES($1)",[person]);
+      const account=await pool.query<{id:string}>("INSERT INTO identity.accounts(person_id) VALUES($1) RETURNING id",[person]);
+      if(person===owner) accountId=account.rows[0].id;
     }
     await pool.query("INSERT INTO access.roles(code,name) VALUES('SPACECASE_FOUNDER','Founder') ON CONFLICT(code) DO NOTHING");
     await pool.query(`INSERT INTO access.role_assignments(person_id,role_id)
@@ -30,16 +33,27 @@ test("synthetic activation is independent, atomic, visible and idempotent", {
     await pool.query(`INSERT INTO organisation.school_registration_requests
       (id,requester_person_id,submission_key,school_name,applicant_role,principal_email,proposed_profile,status)
       VALUES($1,$2,$3,$4,'PRINCIPAL',$5,'{}','IN_REVIEW')`,[id,owner,randomUUID(),schoolName,email]);
+    assert.ok(accountId);
+    const verified={email,credentialId,accountId};
+    const bind=()=>pool.query("INSERT INTO identity.credential_identities(id,account_id,provider,provider_subject) VALUES($1,$2,$3,$4)",[credentialId,accountId,"https://identity.example.test",credentialId]);
+    await bind();
     Object.assign(process.env,settings);
     await assert.rejects(activateSchoolRegistration(pool,founder,id,activate),/PRINCIPAL_CONFIRMATION_REQUIRED/);
-    await assert.rejects(confirmSchoolPrincipal(pool,outsider,id,email,consent),/VERIFIED_PRINCIPAL_REQUIRED/);
-    await assert.rejects(confirmSchoolPrincipal(pool,owner,id,"wrong@example.test",consent),/VERIFIED_PRINCIPAL_REQUIRED/);
-    assert.deepEqual(await confirmSchoolPrincipal(pool,owner,id,email,consent),{confirmed:true,grantsAuthority:false});
-    await confirmSchoolPrincipal(pool,owner,id,email,consent);
+    await assert.rejects(confirmSchoolPrincipal(pool,outsider,id,verified,consent),/VERIFIED_PRINCIPAL_REQUIRED/);
+    await assert.rejects(confirmSchoolPrincipal(pool,owner,id,{...verified,email:"wrong@example.test"},consent),/VERIFIED_PRINCIPAL_REQUIRED/);
+    assert.deepEqual(await confirmSchoolPrincipal(pool,owner,id,verified,consent),{confirmed:true,grantsAuthority:false});
+    await confirmSchoolPrincipal(pool,owner,id,verified,consent);
     assert.equal((await listAdminSchools(pool,owner)).some(s=>s.displayName===schoolName),false);
     await assert.rejects(activateSchoolRegistration(pool,owner,id,activate),/INDEPENDENT_REVIEW_REQUIRED/);
     await assert.rejects(activateSchoolRegistration(pool,outsider,id,activate),/FOUNDER_REQUIRED/);
     await assert.rejects(activateSchoolRegistration(pool,founder,id,{...activate,revision:2}),/REGISTRATION_CHANGED_OR_UNAVAILABLE/);
+    await pool.query("DELETE FROM identity.credential_identities WHERE id=$1",[credentialId]);
+    await assert.rejects(activateSchoolRegistration(pool,founder,id,activate),/VERIFIED_PRINCIPAL_REQUIRED/);
+    assert.equal((await listMyRegistrations(pool,owner,0)).requests[0].principalConfirmed,false);
+    assert.equal((await listAdminSchools(pool,owner)).some(s=>s.displayName===schoolName),false);
+    assert.equal((await pool.query("SELECT 1 FROM audit.events WHERE resource_id::text=$1 AND action='school.registration.activate'",[id])).rowCount,0);
+    // Restore the same synthetic credential so the remaining positive path is unchanged.
+    await bind();
     await pool.query("INSERT INTO organisation.organisations(id,organisation_type,display_name) VALUES($1,'SCHOOL',$2)",[duplicateSchool,schoolName.toUpperCase()]);
     await assert.rejects(activateSchoolRegistration(pool,founder,id,activate),/EXISTING_SCHOOL_MATCH/);
     await pool.query("DELETE FROM organisation.organisations WHERE id=$1",[duplicateSchool]);
@@ -64,6 +78,7 @@ test("synthetic activation is independent, atomic, visible and idempotent", {
     await pool.query("DELETE FROM organisation.memberships WHERE person_id=ANY($1::uuid[])",[[owner,founder,outsider]]);
     await pool.query("DELETE FROM access.role_assignments WHERE person_id=ANY($1::uuid[])",[[owner,founder,outsider]]);
     await pool.query("DELETE FROM organisation.organisations WHERE id=ANY($1::uuid[])",[[duplicateSchool,...(schoolId?[schoolId]:[])]]);
+    await pool.query("DELETE FROM identity.credential_identities WHERE id=$1",[credentialId]);
     await pool.query("DELETE FROM identity.accounts WHERE person_id=ANY($1::uuid[])",[[owner,founder,outsider]]);
     await pool.query("DELETE FROM identity.persons WHERE id=ANY($1::uuid[])",[[owner,founder,outsider]]);
     await pool.end();

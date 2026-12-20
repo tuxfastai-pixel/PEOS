@@ -1,6 +1,6 @@
 import { adminRequest } from "@/domains/school-admin/http";
 import { AdminError } from "@/domains/school-admin/service";
-import { recipientConfiguration, verifiedRecipient } from "@/domains/school-admin/recipient";
+import { recipientConfiguration, verifiedRecipientBinding } from "@/domains/school-admin/recipient";
 import { requestId } from "@/domains/school-registration/service";
 import { readRegistrationBody } from "@/domains/school-registration/http";
 import { confirmSchoolPrincipal } from "@/domains/school-registration/activation";
@@ -15,7 +15,7 @@ export async function POST(request: Request, {params}: {params: Promise<{request
     if (!externalToken || externalToken.length > 16_384) throw new AdminError("VERIFIED_RECIPIENT_REQUIRED", 401);
     const pool = getDatabasePool();
     const body = await readRegistrationBody(request);
-    const email = await verifiedRecipient(pool,session.personId,externalToken,recipientConfiguration());
-    return confirmSchoolPrincipal(pool, session.personId, id, email, body);
+    const recipient = await verifiedRecipientBinding(pool,session.personId,externalToken,recipientConfiguration());
+    return confirmSchoolPrincipal(pool, session.personId, id, recipient, body);
   }, 200, {action:"school.registration.confirm_principal",resourceType:"SCHOOL_REGISTRATION"});
 }
