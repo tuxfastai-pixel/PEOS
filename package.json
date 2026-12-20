@@ -2,7 +2,9 @@
   "name": "peos",
   "version": "0.1.0",
   "private": true,
-  "engines": { "node": ">=20.0.0" },
+  "engines": {
+    "node": ">=20.0.0"
+  },
   "scripts": {
     "dev": "next dev",
     "build": "next build",
@@ -17,7 +19,7 @@
   },
   "dependencies": {
     "jose": "^5.9.6",
-    "next": "^15.0.0",
+    "next": "15.5.31",
     "pg": "^8.13.0",
     "react": "^19.0.0",
     "react-dom": "^19.0.0",
