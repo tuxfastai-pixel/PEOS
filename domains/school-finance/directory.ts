@@ -18,6 +18,7 @@ export const financeActions: FinanceAction[] = [
   "finance.policy.manage",
   "finance.expenditure.approve",
   "finance.audit.read",
+  "finance.audit.review",
   "finance.payments.verify",
 ];
 export async function listFinanceSchools(db: Pool, personId: string) {
@@ -35,7 +36,7 @@ export async function listFinanceSchools(db: Pool, personId: string) {
     WHERE p.id=$1 AND p.status='ACTIVE' AND o.status='ACTIVE' AND o.organisation_type='SCHOOL'
       AND m.membership_type='STAFF' AND m.status='ACTIVE' AND m.starts_at<=now() AND (m.ends_at IS NULL OR m.ends_at>now())
       AND ra.status='ACTIVE' AND ra.starts_at<=now() AND (ra.ends_at IS NULL OR ra.ends_at>now())
-      AND r.code IN ('PRINCIPAL','FINANCE_MANAGER','FINANCE_OFFICER')
+      AND r.code IN ('PRINCIPAL','FINANCE_MANAGER','FINANCE_OFFICER','FINANCE_AUDIT_REVIEWER')
     GROUP BY o.id,o.display_name ORDER BY lower(o.display_name),o.id LIMIT 101`,
     [personId],
   );
@@ -114,7 +115,7 @@ export async function revokeFinanceStaff(
     );
     await assertSchoolPrincipal(db, actor, schoolId);
     const invite = await db.query<{ accepted_by: string; role_code: string }>(
-      `SELECT accepted_by,role_code FROM organisation.staff_invitations WHERE id=$1 AND school_id=$2 AND accepted_at IS NOT NULL AND role_code IN ('FINANCE_MANAGER','FINANCE_OFFICER') FOR UPDATE`,
+      `SELECT accepted_by,role_code FROM organisation.staff_invitations WHERE id=$1 AND school_id=$2 AND accepted_at IS NOT NULL AND role_code IN ('FINANCE_MANAGER','FINANCE_OFFICER','FINANCE_AUDIT_REVIEWER') FOR UPDATE`,
       [invitationId, schoolId],
     );
     if (!invite.rows[0] || invite.rows[0].accepted_by === actor)

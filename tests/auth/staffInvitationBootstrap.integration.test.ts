@@ -50,6 +50,24 @@ test("first-time verified staff invitation bootstraps only identity/session with
     await pool.query("UPDATE access.role_assignments SET status='ACTIVE' WHERE person_id=$1 AND organisation_id=$2", [issuerPerson, school]);
     assert.equal(await peopleCreated(), 0);
 
+    // Reviewer links must never bootstrap a new staff identity or bypass the current-staff
+    // prerequisite, even when Finance invitations are explicitly enabled.
+    const previousFinanceInvitations = process.env.PEOS_FINANCE_INVITATIONS_ENABLED;
+    process.env.PEOS_FINANCE_INVITATIONS_ENABLED = "true";
+    try {
+      const reviewer = await createInvitation(pool, issuerPerson, school, {
+        email: "reviewer@example.test", roleCode: "FINANCE_AUDIT_REVIEWER",
+      });
+      await assert.rejects(exchange("first-reviewer", reviewer.token, "reviewer@example.test"), /INVITATION_UNAVAILABLE/);
+      assert.equal(await peopleCreated(), 0);
+      const stillPending = await pool.query("SELECT accepted_at,accepted_by FROM organisation.staff_invitations WHERE id=$1", [reviewer.id]);
+      assert.equal(stillPending.rows[0].accepted_at, null);
+      assert.equal(stillPending.rows[0].accepted_by, null);
+    } finally {
+      if (previousFinanceInvitations === undefined) delete process.env.PEOS_FINANCE_INVITATIONS_ENABLED;
+      else process.env.PEOS_FINANCE_INVITATIONS_ENABLED = previousFinanceInvitations;
+    }
+
     // A session write failure after identity insertion must roll back the identity and its audit.
     await assert.rejects(exchange("rollback", invitation.token, address, true, true, null as unknown as string), /null value/i);
     assert.equal(await peopleCreated(), 0);
