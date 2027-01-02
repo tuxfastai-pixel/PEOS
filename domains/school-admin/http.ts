@@ -32,3 +32,27 @@ export async function adminRequest(request: Request, action: (session: Introspec
     return Response.json({ error: "ADMIN_SERVICE_UNAVAILABLE" }, { status: 503 });
   }
 }
+
+/** Bound school import bodies before per-row schema validation and persistence. */
+export async function readAdminBatch(request:Request,key:"recipients"|"learners"):Promise<unknown>{
+  const reader=request.body?.getReader();if(!reader)throw new AdminError("INVALID_INPUT",400);
+  const chunks:Uint8Array[]=[];let size=0;
+  try{
+    for(;;){
+      const part=await reader.read();if(part.done)break;
+      size+=part.value.byteLength;
+      if(size>65_536){await reader.cancel();throw new AdminError("INVALID_INPUT",413);}
+      chunks.push(part.value);
+    }
+  }catch(error){
+    if(error instanceof AdminError)throw error;
+    throw new AdminError("INVALID_INPUT",400);
+  }finally{reader.releaseLock();}
+  let body:unknown;
+  try{body=JSON.parse(Buffer.concat(chunks).toString("utf8"));}
+  catch{throw new AdminError("INVALID_INPUT",400);}
+  if(!body||typeof body!=="object"||Array.isArray(body))throw new AdminError("INVALID_INPUT",400);
+  const values=(body as Record<string,unknown>)[key];
+  if(!Array.isArray(values)||values.length<1||values.length>50)throw new AdminError("INVALID_INPUT",400);
+  return body;
+}
