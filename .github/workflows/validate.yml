@@ -77,6 +77,34 @@ jobs:
           npm run db:verify-migrations
           test "$(psql "$DATABASE_URL" -Atc "SELECT count(*) FROM audit.schema_migrations")" = "$expected"
 
+      - name: Rehearse PEOS backup restore on disposable PostgreSQL
+        env:
+          POSTGRES_CONTAINER: ${{ job.services.postgres.id }}
+        run: |
+          set -euo pipefail
+          test -n "$POSTGRES_CONTAINER"
+          pg16() { docker exec -i "$POSTGRES_CONTAINER" "$@"; }
+          query() { pg16 psql -U postgres -d "$1" -v ON_ERROR_STOP=1 -Atc "$2"; }
+          pg16 pg_dump --version
+          pg16 pg_restore --version
+          # Keep both rehearsal databases separate from the main CI tests.
+          # Use the database container's matching client tools, retaining ACLs.
+          query postgres "CREATE DATABASE peos_restore_source TEMPLATE peos_test"
+          query postgres "CREATE DATABASE peos_restore_test"
+          source_url=postgresql://postgres:postgres@127.0.0.1:5432/peos_restore_source
+          restore_url=postgresql://postgres:postgres@127.0.0.1:5432/peos_restore_test
+          DATABASE_URL="$source_url" ./node_modules/.bin/tsx scripts/rehearseRecovery.ts seed
+          archive=$(mktemp)
+          trap 'rm -f -- "$archive"' EXIT
+          pg16 pg_dump -U postgres -d peos_restore_source -Fc > "$archive"
+          pg16 pg_restore -U postgres -d peos_restore_test --exit-on-error --no-owner < "$archive"
+          DATABASE_URL="$restore_url" npm run db:verify-migrations
+          DATABASE_URL="$restore_url" npm run db:migrate
+          DATABASE_URL="$restore_url" npm run db:verify-migrations
+          DATABASE_URL="$restore_url" ./node_modules/.bin/tsx scripts/rehearseRecovery.ts verify
+          test "$(query peos_test "SELECT count(*) FROM identity.persons WHERE id='00000000-0000-4000-8000-000000000303'")" = "0"
+          echo "PEOS synthetic backup restored without modifying the main CI database"
+
       - name: Typecheck
         run: npm run typecheck
 
