@@ -183,6 +183,22 @@ async function usableInvite(db: Database, token: string, lock = false) {
   return invitation;
 }
 
+/** Validate a first-time staff recipient before any identity is provisioned. The caller
+ * must use a transaction: lock the invitation and the issuer's current school authority. */
+export async function assertStaffInvitationBootstrap(db: Database, token: string, verifiedEmail: string) {
+  if (!inviteTokenSchema.safeParse(token).success) throw new AdminError("INVITATION_UNAVAILABLE", 410);
+  const invitation = await usableInvite(db, token, true);
+  // Finance staff bootstrap requires its own pilot review; this gate covers Teacher/Admin.
+  if (invitation.role_code !== "TEACHER" && invitation.role_code !== "SCHOOL_ADMINISTRATOR") {
+    throw new AdminError("INVITATION_UNAVAILABLE", 410);
+  }
+  if (verifiedEmail.toLowerCase() !== invitation.email) throw new AdminError("INVITED_EMAIL_REQUIRED");
+  // The transaction could have waited on an invitation rotation. Recheck wall-clock expiry.
+  const current = await db.query("SELECT id FROM organisation.staff_invitations WHERE id=$1 AND expires_at>clock_timestamp()", [invitation.id]);
+  if (!current.rows.length) throw new AdminError("INVITATION_UNAVAILABLE", 410);
+  return { invitationId: invitation.id, schoolId: invitation.school_id };
+}
+
 export async function previewInvitation(pool: Pool, token: string) {
   return transaction(pool, async db => {
     const invitation = await usableInvite(db, token);

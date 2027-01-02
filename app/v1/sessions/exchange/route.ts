@@ -4,6 +4,8 @@ import { readServerEnvironment } from "../../../../platform/config/env";
 import { getDatabasePool } from "../../../../platform/db/pool";
 import { readBearerToken } from "../../../../platform/session/service";
 import { errors as joseErrors } from "jose";
+import { AdminError, inviteTokenSchema } from "../../../../domains/school-admin/service";
+import { recipientConfiguration } from "../../../../domains/school-admin/recipient";
 
 type RequiredOidcConfiguration = {
   OIDC_ISSUER: string;
@@ -40,6 +42,14 @@ export async function POST(request: Request): Promise<Response> {
   const verifier = new OidcIdentityVerifier(env.OIDC_ISSUER, env.OIDC_AUDIENCE, env.OIDC_JWKS_URL);
 
   try {
+    const invitationToken = request.headers.get("x-psg-staff-invitation");
+    let invitation;
+    if (invitationToken !== null) {
+      if (!inviteTokenSchema.safeParse(invitationToken).success) {
+        return Response.json({ error: "IDENTITY_NOT_PROVISIONED" }, { status: 403 });
+      }
+      invitation = { token: invitationToken, config: recipientConfiguration() };
+    }
     const result = await exchangeExternalIdentity(
       getDatabasePool(),
       verifier,
@@ -48,6 +58,7 @@ export async function POST(request: Request): Promise<Response> {
       env.PEOS_SESSION_TTL_SECONDS,
       new Date(),
       env.PEOS_ALLOW_SELF_SIGNUP === "true",
+      invitation,
     );
 
     if (!result) {
@@ -59,6 +70,11 @@ export async function POST(request: Request): Promise<Response> {
       headers: { "cache-control": "no-store" },
     });
   } catch (error) {
+    if (error instanceof AdminError) {
+      // Avoid revealing whether a private invitation exists or who its recipient is.
+      if (error.status === 503) return Response.json({ error: "PEOS_UNAVAILABLE" }, { status: 503 });
+      return Response.json({ error: "IDENTITY_NOT_PROVISIONED" }, { status: 403 });
+    }
     if (error instanceof joseErrors.JOSEError || (error instanceof Error && /JWT|JWKS|OIDC|signature|issuer|audience/i.test(error.message))) {
       console.error("PEOS_OIDC_EXCHANGE", { outcome: "token_rejected", category: error instanceof joseErrors.JOSEError ? "jose_verification" : "oidc_verification" });
       return Response.json({ error: "UNAUTHENTICATED" }, { status: 401 });

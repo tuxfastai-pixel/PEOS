@@ -4,7 +4,15 @@ import type { Pool } from "pg";
 import { recordAuditEvent } from "../audit/service";
 import { hashBearerToken, type IntrospectedSession } from "../session/service";
 import type { ExternalIdentityVerifier } from "./oidcVerifier";
-import { provisionVerifiedIdentity } from "./selfSignup";
+import { provisionVerifiedIdentity, provisionVerifiedIdentityInTransaction } from "./selfSignup";
+import { assertStaffInvitationBootstrap, inviteTokenSchema, transaction, AdminError } from "../../domains/school-admin/service";
+import { verifiedExternalRecipientEmail } from "../../domains/school-admin/recipient";
+
+type InvitationBootstrap = {
+  token: string;
+  config: { issuer: string; audience: string; jwksUrl: string; publishableKey: string };
+  fetchImpl?: typeof fetch;
+};
 
 export type SessionExchangeResult = {
   accessToken: string;
@@ -20,6 +28,7 @@ export async function exchangeExternalIdentity(
   ttlSeconds: number,
   now = new Date(),
   allowSelfSignup = false,
+  invitation?: InvitationBootstrap,
 ): Promise<SessionExchangeResult | null> {
   const identity = await verifier.verify(externalToken);
   const resolved = await pool.query<{
@@ -40,6 +49,32 @@ export async function exchangeExternalIdentity(
     [identity.provider, identity.subject],
   );
 
+  if (!resolved.rows[0] && invitation) {
+    // A supplied invitation is not authority: validate the signed, non-anonymous identity,
+    // fresh confirmed email, exact token and current issuer before provisioning any account.
+    try {
+      if (!identity.selfSignupAllowed || !inviteTokenSchema.safeParse(invitation.token).success) {
+        throw new AdminError("INVITATION_UNAVAILABLE", 403);
+      }
+      const email = await verifiedExternalRecipientEmail(identity, externalToken, invitation.config, invitation.fetchImpl);
+      return await transaction(pool, async db => {
+        const grant = await assertStaffInvitationBootstrap(db, invitation.token, email);
+        const candidate = await provisionVerifiedIdentityInTransaction(db, identity.provider, identity.subject, grant);
+        if (!candidate) throw new AdminError("INVITATION_UNAVAILABLE", 403);
+        // Account and session are atomic; no invitation is consumed and no role is assigned yet.
+        return issueSession(db, candidate, identity.provider, sessionIssuer, ttlSeconds, now);
+      });
+    } catch (error) {
+      if (error instanceof AdminError) {
+        await recordAuditEvent(pool, {
+          action: "SESSION_EXCHANGE", resourceType: "CREDENTIAL_IDENTITY", decision: "DENY",
+          reason: "staff_invitation_bootstrap_denied", metadata: { provider: identity.provider },
+        });
+      }
+      throw error;
+    }
+  }
+
   const row = resolved.rows[0] ?? (allowSelfSignup && identity.selfSignupAllowed
     ? await provisionVerifiedIdentity(pool, identity.provider, identity.subject)
     : null);
@@ -54,6 +89,13 @@ export async function exchangeExternalIdentity(
     return null;
   }
 
+  return issueSession(pool, row, identity.provider, sessionIssuer, ttlSeconds, now);
+}
+
+async function issueSession(
+  pool: Pick<Pool, "query">, row: { account_id: string; person_id: string },
+  provider: string, sessionIssuer: string, ttlSeconds: number, now: Date,
+): Promise<SessionExchangeResult> {
   const accessToken = randomBytes(32).toString("base64url");
   const issuedAt = new Date(now);
   const expiresAt = new Date(issuedAt.getTime() + ttlSeconds * 1000);
@@ -77,7 +119,7 @@ export async function exchangeExternalIdentity(
     resourceId: sessionId,
     decision: "ALLOW",
     reason: "verified_external_identity",
-    metadata: { provider: identity.provider, issuer: sessionIssuer },
+    metadata: { provider, issuer: sessionIssuer },
   });
 
   return {

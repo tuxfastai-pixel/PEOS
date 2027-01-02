@@ -13,7 +13,7 @@ export type AuditEventInput = {
   metadata?: Record<string, string | number | boolean | null>;
 };
 
-export async function recordAuditEvent(pool: Pool, event: AuditEventInput): Promise<void> {
+export async function recordAuditEvent(pool: Pick<Pool, "query">, event: AuditEventInput): Promise<void> {
   await pool.query(
     `
       INSERT INTO audit.events(
